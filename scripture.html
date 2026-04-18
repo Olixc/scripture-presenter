@@ -1,0 +1,1623 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Scripture Presenter</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #000; font-family: "Georgia", "Times New Roman", serif; color: #fff; height: 100%; }
+  canvas { display: block; position: fixed; top: 0; left: 0; z-index: 1; }
+
+  #verse-display {
+    position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    z-index: 5; pointer-events: none;
+    padding: 60px 60px 60px 420px; box-sizing: border-box;
+    text-shadow: 0 4px 30px rgba(0,0,0,0.8);
+    opacity: 0; transition: opacity 1.2s ease, padding-left 0.3s ease;
+  }
+  body:has(#panel.hidden) #verse-display { padding-left: 60px; }
+  #verse-display.show { opacity: 1; }
+  /* Subtle radial darkening keeps verse text legible over any busy background */
+  #verse-display.show::before {
+    content: ''; position: absolute; inset: 0; z-index: -1;
+    background: radial-gradient(ellipse at center, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.75) 60%, rgba(0,0,0,0.85) 100%);
+    pointer-events: none;
+  }
+  #verse-text {
+    font-size: clamp(24px, 3.5vw, 52px); line-height: 1.5; max-width: 1200px;
+    text-align: center; font-style: italic; font-weight: 400;
+    letter-spacing: 0.5px; max-height: 70vh; overflow-y: auto;
+  }
+  #verse-text::-webkit-scrollbar { display: none; }
+  #verse-ref {
+    margin-top: 40px; font-size: clamp(18px, 1.8vw, 26px);
+    letter-spacing: 4px; text-transform: uppercase;
+    opacity: 0.85; font-style: normal;
+  }
+
+  #panel {
+    position: fixed; top: 0; left: 0; bottom: 0; z-index: 10;
+    width: 360px; box-sizing: border-box;
+    background: rgba(10, 10, 20, 0.82); backdrop-filter: blur(14px);
+    padding: 22px 20px; border-right: 1px solid rgba(255,255,255,0.08);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 13px; overflow-y: auto;
+    transition: transform 0.3s ease;
+  }
+  #panel.hidden { transform: translateX(-100%); }
+  #panel::-webkit-scrollbar { width: 6px; }
+  #panel::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 3px; }
+  #panel h1 { margin: 0 0 10px; font-size: 15px; font-weight: 600; letter-spacing: 0.5px; }
+  #panel input, #panel select {
+    width: 100%; box-sizing: border-box; background: rgba(255,255,255,0.08);
+    color: #fff; border: 1px solid rgba(255,255,255,0.15);
+    padding: 9px 11px; border-radius: 8px; font-size: 13px; margin-bottom: 8px;
+    font-family: inherit;
+  }
+  #panel input:focus { outline: none; border-color: rgba(180, 200, 255, 0.6); }
+  #panel .row { display: flex; gap: 6px; margin-bottom: 8px; }
+  #panel button {
+    flex: 1; background: rgba(255,255,255,0.08); color: #fff;
+    border: 1px solid rgba(255,255,255,0.15); padding: 9px;
+    border-radius: 8px; cursor: pointer; font-size: 12px; font-family: inherit;
+    transition: all 0.2s; letter-spacing: 0.3px;
+  }
+  #panel button:hover { background: rgba(180, 200, 255, 0.18); }
+  #panel button.active { background: rgba(180, 200, 255, 0.3); border-color: rgba(180, 200, 255, 0.6); }
+  #panel button.danger { background: rgba(255, 100, 100, 0.2); border-color: rgba(255, 100, 100, 0.4); }
+  #panel .label { font-size: 10px; opacity: 0.6; text-transform: uppercase; letter-spacing: 1.5px; margin: 10px 0 6px; }
+  #panel .status { font-size: 11px; opacity: 0.7; margin-top: 8px; line-height: 1.4; }
+  #panel .status.listening { color: #8fe; }
+  #panel .status.error { color: #f88; }
+
+  #transcript {
+    margin-top: 14px;
+    background: rgba(255, 255, 255, 0.04);
+    padding: 10px 12px; border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.08);
+    font-size: 12px; color: rgba(255,255,255,0.85);
+    display: none;
+  }
+  #transcript.show { display: block; }
+  #transcript .label { font-size: 9px; opacity: 0.5; text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 4px; }
+  #transcript .hit { color: #8fe; font-weight: 600; }
+  #transcript .heard { font-size: 12px; opacity: 0.7; margin-bottom: 6px; }
+  #transcript .suggestion {
+    pointer-events: auto; cursor: pointer; padding: 6px 10px; margin-top: 4px;
+    border-radius: 6px; background: rgba(140, 200, 255, 0.1);
+    border: 1px solid rgba(140, 200, 255, 0.2); transition: all 0.15s;
+    display: flex; gap: 12px; align-items: baseline;
+  }
+  #transcript .suggestion:hover { background: rgba(140, 200, 255, 0.25); border-color: rgba(140, 200, 255, 0.5); }
+  #transcript .suggestion .sref { color: #8fe; font-weight: 600; min-width: 120px; }
+  #transcript .suggestion .stext { opacity: 0.75; font-style: italic; font-size: 11px; }
+
+  #hint { position: fixed; bottom: 20px; right: 20px; z-index: 10; font-size: 10px; opacity: 0.4;
+    font-family: -apple-system, BlinkMacSystemFont, sans-serif; letter-spacing: 1px; text-transform: uppercase; }
+</style>
+</head>
+<body>
+
+<div id="verse-display">
+  <div id="verse-text"></div>
+  <div id="verse-ref"></div>
+</div>
+
+<div id="panel">
+  <h1>Scripture Presenter</h1>
+  <input id="verse-input" type="text" placeholder="e.g. John 3:16 or Psalm 23" autocomplete="off" />
+  <div class="row">
+    <button id="btn-show">Show Verse</button>
+    <button id="btn-clear">Clear</button>
+  </div>
+
+  <div class="label">Live Listen (Pastor's Voice)</div>
+  <div class="row">
+    <button id="btn-listen">▶ Start Listening</button>
+  </div>
+  <select id="mic-select" style="width:100%;box-sizing:border-box;background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(255,255,255,0.15);padding:8px 10px;border-radius:8px;font-size:12px;font-family:inherit;margin-top:6px;">
+    <option value="">System default microphone</option>
+  </select>
+  <div id="mic-meter" style="height:6px;background:rgba(255,255,255,0.08);border-radius:3px;overflow:hidden;margin-top:6px;">
+    <div id="mic-meter-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#4a9,#fc4,#f44);transition:width 0.08s linear;"></div>
+  </div>
+  <div id="mic-hint" style="font-size:10px;opacity:0.55;margin-top:4px;line-height:1.4;">Pick the pastor's mic here. Also set it as macOS default (System Settings → Sound → Input) so speech recognition uses it too.</div>
+
+  <div class="label">Translation <span id="translation-hint" style="float:right;opacity:0.5;font-size:9px;">say "in WEB", "amplified"…</span></div>
+  <select id="translation-select" style="width:100%;box-sizing:border-box;background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(255,255,255,0.15);padding:9px 11px;border-radius:8px;font-size:13px;font-family:inherit;margin-bottom:8px;">
+    <option value="kjv">KJV — King James Version</option>
+    <option value="web">WEB — World English Bible</option>
+    <option value="webbe">WEBBE — WEB British Edition</option>
+    <option value="asv">ASV — American Standard (1901)</option>
+    <option value="ylt">YLT — Young's Literal</option>
+    <option value="bbe">BBE — Basic English (simple)</option>
+    <option value="oeb-cw">OEB — Open English Bible</option>
+  </select>
+
+  <div class="label">Background Theme</div>
+  <div class="row">
+    <button data-theme="cathedral" class="active">Cathedral</button>
+    <button data-theme="particles">Dust</button>
+    <button data-theme="stars">Stars</button>
+    <button data-theme="light">Light</button>
+  </div>
+
+  <div class="label">Sermon Playlist <span id="playlist-pos" style="float:right;opacity:0.6"></span></div>
+  <textarea id="playlist-input" placeholder="One reference per line:&#10;John 3:16&#10;Romans 8:28&#10;Psalm 23"
+    style="width:100%;box-sizing:border-box;background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(255,255,255,0.15);padding:9px 11px;border-radius:8px;font-size:12px;font-family:inherit;resize:vertical;min-height:60px;margin-bottom:6px;"></textarea>
+  <div class="row">
+    <button id="btn-playlist-load">Load</button>
+    <button id="btn-playlist-clear">Clear</button>
+  </div>
+
+  <div class="label">Navigation <span id="history-pos" style="float:right;opacity:0.6"></span></div>
+  <div class="row">
+    <button id="btn-prev" title="Previous (← or say 'back')">← Back</button>
+    <button id="btn-next" title="Next (→ or say 'next')">Next →</button>
+    <button id="btn-blackout" title="Blackout (Esc or say 'blackout')">Black</button>
+  </div>
+
+  <div id="status" class="status">Ready. Type a verse reference or start listening.</div>
+
+  <div id="transcript">
+    <div class="label">Hearing</div>
+    <div id="transcript-text"></div>
+  </div>
+</div>
+
+<div id="hint">Say "next" / "back" / "blackout" · ← → navigate · F — fullscreen · H — hide panel · Esc — clear</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+// ============ Three.js setup ============
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x000008, 0.015);
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 500);
+camera.position.set(0, 0, 20);
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.8, 0.7, 0.15));
+composer.addPass(new OutputPass());
+
+// ============ Themes ============
+const themes = {};
+
+// --- Light rays theme ---
+{
+  const g = new THREE.Group();
+  const rayCount = 80;
+  const rayGeo = new THREE.PlaneGeometry(0.3, 60);
+  const rayMat = new THREE.MeshBasicMaterial({
+    color: 0xfff2cc, transparent: true, opacity: 0.08,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+  });
+  for (let i = 0; i < rayCount; i++) {
+    const r = new THREE.Mesh(rayGeo, rayMat.clone());
+    r.material.opacity = 0.04 + Math.random() * 0.1;
+    r.position.set((Math.random() - 0.5) * 40, 0, (Math.random() - 0.5) * 20 - 10);
+    r.rotation.z = (Math.random() - 0.5) * 0.3;
+    r.userData.speed = 0.1 + Math.random() * 0.2;
+    g.add(r);
+  }
+  // glowing orb (sun)
+  const orb = new THREE.Mesh(
+    new THREE.SphereGeometry(2, 32, 32),
+    new THREE.MeshBasicMaterial({ color: 0xffeecc })
+  );
+  orb.position.set(0, 5, -15);
+  g.add(orb);
+  themes.light = g;
+}
+
+// --- Starfield theme ---
+{
+  const g = new THREE.Group();
+  const N = 8000;
+  const pos = new Float32Array(N * 3);
+  const col = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    const r = 30 + Math.random() * 150;
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.acos(2 * Math.random() - 1);
+    pos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+    pos[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
+    pos[i * 3 + 2] = r * Math.cos(phi);
+    const c = new THREE.Color().setHSL(0.55 + Math.random() * 0.15, 0.5, 0.6 + Math.random() * 0.4);
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const mat = new THREE.PointsMaterial({
+    size: 0.4, vertexColors: true, transparent: true, opacity: 0.9,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  });
+  g.add(new THREE.Points(geo, mat));
+  themes.stars = g;
+}
+
+// --- Floating particles theme ---
+{
+  const g = new THREE.Group();
+  const N = 1500;
+  const pos = new Float32Array(N * 3);
+  const sp = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    pos[i * 3] = (Math.random() - 0.5) * 40;
+    pos[i * 3 + 1] = (Math.random() - 0.5) * 25;
+    pos[i * 3 + 2] = (Math.random() - 0.5) * 30;
+    sp[i] = 0.3 + Math.random() * 0.5;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aSpeed', new THREE.BufferAttribute(sp, 1));
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uSize: { value: 18 * renderer.getPixelRatio() } },
+    vertexShader: `
+      attribute float aSpeed;
+      uniform float uTime;
+      uniform float uSize;
+      varying float vA;
+      void main() {
+        vec3 p = position;
+        p.y += sin(uTime * aSpeed + p.x) * 0.5;
+        p.x += cos(uTime * aSpeed * 0.7 + p.z) * 0.3;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        gl_PointSize = uSize * (1.0 / -mv.z);
+        vA = aSpeed;
+      }`,
+    fragmentShader: `
+      varying float vA;
+      void main() {
+        float d = length(gl_PointCoord - 0.5);
+        if (d > 0.5) discard;
+        float a = smoothstep(0.5, 0.0, d) * 0.7;
+        vec3 c = mix(vec3(0.6, 0.8, 1.0), vec3(1.0, 0.9, 0.7), vA);
+        gl_FragColor = vec4(c, a);
+      }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+  g.add(new THREE.Points(geo, mat));
+  themes.particles = g;
+  g.userData.mat = mat;
+}
+
+// --- Cathedral theme: volumetric light beams + curl-noise GPU flowfield ---
+{
+  const g = new THREE.Group();
+
+  // 1. Volumetric light shafts — soft gradient planes, additive
+  const beamGeo = new THREE.PlaneGeometry(4, 70);
+  const beamMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 } },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        float edge = 1.0 - abs(vUv.x - 0.5) * 2.0;
+        edge = pow(smoothstep(0.0, 1.0, edge), 2.0);
+        float len = smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.55, vUv.y);
+        float flicker = 0.92 + 0.08 * sin(uTime * 0.6 + vUv.y * 18.0);
+        float intensity = edge * len * flicker * 0.22;
+        vec3 color = vec3(1.0, 0.82, 0.55);
+        gl_FragColor = vec4(color * intensity, intensity);
+      }`,
+    transparent: true, blending: THREE.AdditiveBlending,
+    depthWrite: false, side: THREE.DoubleSide,
+  });
+  const beamCount = 6;
+  for (let i = 0; i < beamCount; i++) {
+    const b = new THREE.Mesh(beamGeo, beamMat);
+    const angle = (i / beamCount) * Math.PI * 2 + 0.3;
+    const radius = 9 + Math.random() * 4;
+    b.position.set(Math.cos(angle) * radius, 2, Math.sin(angle) * radius - 6);
+    b.rotation.z = (Math.random() - 0.5) * 0.5;
+    b.rotation.x = -0.2 + (Math.random() - 0.5) * 0.1;
+    b.userData.baseAngle = angle;
+    g.add(b);
+  }
+
+  // 2. Curl-noise GPU flowfield — 40k particles computed entirely in vertex shader
+  const N = 40000;
+  const positions = new Float32Array(N * 3);
+  const seeds = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    positions[i * 3]     = (Math.random() - 0.5) * 50;
+    positions[i * 3 + 1] = (Math.random() - 0.5) * 30;
+    positions[i * 3 + 2] = (Math.random() - 0.5) * 40 - 5;
+    seeds[i] = Math.random();
+  }
+  const pGeo = new THREE.BufferGeometry();
+  pGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  pGeo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
+
+  const pMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uSize: { value: 3.0 * renderer.getPixelRatio() },
+      uAudio: { value: 0 },
+    },
+    vertexShader: `
+      attribute float aSeed;
+      uniform float uTime;
+      uniform float uSize;
+      uniform float uAudio;
+      varying float vSeed;
+      varying vec3 vWorldPos;
+
+      // Ashima 3D simplex noise
+      vec4 permute(vec4 x){ return mod(((x*34.0)+1.0)*x, 289.0); }
+      vec4 taylorInvSqrt(vec4 r){ return 1.79284291400159 - 0.85373472095314 * r; }
+      float snoise(vec3 v) {
+        const vec2 C = vec2(1.0/6.0, 1.0/3.0);
+        const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+        vec3 i  = floor(v + dot(v, C.yyy));
+        vec3 x0 = v - i + dot(i, C.xxx);
+        vec3 g = step(x0.yzx, x0.xyz);
+        vec3 l = 1.0 - g;
+        vec3 i1 = min(g.xyz, l.zxy);
+        vec3 i2 = max(g.xyz, l.zxy);
+        vec3 x1 = x0 - i1 + C.xxx;
+        vec3 x2 = x0 - i2 + 2.0 * C.xxx;
+        vec3 x3 = x0 - 1.0 + 3.0 * C.xxx;
+        i = mod(i, 289.0);
+        vec4 p = permute(permute(permute(
+                 i.z + vec4(0.0, i1.z, i2.z, 1.0))
+               + i.y + vec4(0.0, i1.y, i2.y, 1.0))
+               + i.x + vec4(0.0, i1.x, i2.x, 1.0));
+        float n_ = 1.0/7.0;
+        vec3 ns = n_ * D.wyz - D.xzx;
+        vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+        vec4 x_ = floor(j * ns.z);
+        vec4 y_ = floor(j - 7.0 * x_);
+        vec4 x = x_ * ns.x + ns.yyyy;
+        vec4 y = y_ * ns.x + ns.yyyy;
+        vec4 h = 1.0 - abs(x) - abs(y);
+        vec4 b0 = vec4(x.xy, y.xy);
+        vec4 b1 = vec4(x.zw, y.zw);
+        vec4 s0 = floor(b0) * 2.0 + 1.0;
+        vec4 s1 = floor(b1) * 2.0 + 1.0;
+        vec4 sh = -step(h, vec4(0.0));
+        vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
+        vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
+        vec3 p0 = vec3(a0.xy, h.x);
+        vec3 p1 = vec3(a0.zw, h.y);
+        vec3 p2 = vec3(a1.xy, h.z);
+        vec3 p3 = vec3(a1.zw, h.w);
+        vec4 norm = taylorInvSqrt(vec4(dot(p0,p0), dot(p1,p1), dot(p2,p2), dot(p3,p3)));
+        p0 *= norm.x; p1 *= norm.y; p2 *= norm.z; p3 *= norm.w;
+        vec4 m = max(0.6 - vec4(dot(x0,x0), dot(x1,x1), dot(x2,x2), dot(x3,x3)), 0.0);
+        m = m * m;
+        return 42.0 * dot(m*m, vec4(dot(p0,x0), dot(p1,x1), dot(p2,x2), dot(p3,x3)));
+      }
+
+      // Curl of a noise field → divergence-free (river-like) flow vectors
+      vec3 curlNoise(vec3 p) {
+        const float e = 0.1;
+        vec3 dx = vec3(e, 0.0, 0.0);
+        vec3 dy = vec3(0.0, e, 0.0);
+        vec3 dz = vec3(0.0, 0.0, e);
+        vec3 n1 = vec3(snoise(p + dx), snoise(p + dy), snoise(p + dz));
+        vec3 n2 = vec3(snoise(p - dx), snoise(p - dy), snoise(p - dz));
+        vec3 d = (n1 - n2) / (2.0 * e);
+        return vec3(d.y - d.z, d.z - d.x, d.x - d.y);
+      }
+
+      void main() {
+        vec3 base = position;
+        float t = uTime * 0.12;
+        vec3 flow = curlNoise(base * 0.06 + vec3(0.0, t * 0.5, t)) * (3.5 + uAudio * 1.5);
+        vec3 p = base + flow;
+        vWorldPos = p;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        gl_PointSize = uSize * (0.4 + aSeed * 1.6) * (120.0 / -mv.z);
+        vSeed = aSeed;
+      }`,
+    fragmentShader: `
+      varying float vSeed;
+      varying vec3 vWorldPos;
+      void main() {
+        float d = length(gl_PointCoord - 0.5);
+        if (d > 0.5) discard;
+        float a = smoothstep(0.5, 0.0, d);
+        // Fake "caught in the light": brighter when near central light column
+        float distToLight = length(vec2(vWorldPos.x, vWorldPos.z + 5.0));
+        float inBeam = smoothstep(14.0, 2.0, distToLight);
+        float vertical = smoothstep(-10.0, 8.0, vWorldPos.y);
+        float lit = inBeam * vertical;
+        vec3 dim = vec3(0.25, 0.35, 0.55);
+        vec3 bright = vec3(0.95, 0.78, 0.45);
+        vec3 color = mix(dim, bright, lit);
+        // Much lower alpha — with 40k additive particles, per-particle contribution must stay small
+        float alpha = a * (0.06 + vSeed * 0.10) * (0.4 + lit * 0.5);
+        gl_FragColor = vec4(color, alpha);
+      }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+
+  const points = new THREE.Points(pGeo, pMat);
+  g.add(points);
+
+  themes.cathedral = g;
+  g.userData = { pMat, beamMat };
+}
+
+Object.values(themes).forEach(t => { t.visible = false; scene.add(t); });
+let activeTheme = 'cathedral';
+function setTheme(name) {
+  activeTheme = name;
+  Object.entries(themes).forEach(([k, t]) => t.visible = k === name);
+  document.querySelectorAll('[data-theme]').forEach(b => b.classList.toggle('active', b.dataset.theme === name));
+}
+setTheme('cathedral');
+document.querySelectorAll('[data-theme]').forEach(b => {
+  b.addEventListener('click', () => setTheme(b.dataset.theme));
+});
+
+// ============ Book-aware mood tinting ============
+// Each book maps to a mood name; mood → a pair of colors. On verse change we lerp toward the mood.
+const MOODS = {
+  dawn:       { primary: new THREE.Color(0xffc888), secondary: new THREE.Color(0xff7733) }, // warm sunrise
+  gold:       { primary: new THREE.Color(0xffd77a), secondary: new THREE.Color(0xffa040) }, // Psalms, worship
+  amber:      { primary: new THREE.Color(0xffaa55), secondary: new THREE.Color(0xcc5522) }, // history
+  parchment:  { primary: new THREE.Color(0xf4d9a6), secondary: new THREE.Color(0xc79666) }, // epistles
+  celestial:  { primary: new THREE.Color(0xaaddff), secondary: new THREE.Color(0x5599ee) }, // Gospels
+  violet:     { primary: new THREE.Color(0xbb99ff), secondary: new THREE.Color(0x7755cc) }, // wisdom
+  royal:      { primary: new THREE.Color(0x99aaff), secondary: new THREE.Color(0x5566dd) }, // major prophets
+  indigo:     { primary: new THREE.Color(0x8888ff), secondary: new THREE.Color(0x3344bb) }, // minor prophets
+  rose:       { primary: new THREE.Color(0xffaacc), secondary: new THREE.Color(0xcc6699) }, // Song of Solomon
+  crimson:    { primary: new THREE.Color(0xff7755), secondary: new THREE.Color(0xaa2244) }, // Revelation
+};
+
+const BOOK_MOOD = {
+  Genesis:'dawn', Exodus:'dawn', Leviticus:'dawn', Numbers:'dawn', Deuteronomy:'dawn',
+  Joshua:'amber', Judges:'amber', Ruth:'amber', '1 Samuel':'amber', '2 Samuel':'amber',
+  '1 Kings':'amber', '2 Kings':'amber', '1 Chronicles':'amber', '2 Chronicles':'amber',
+  Ezra:'amber', Nehemiah:'amber', Esther:'amber',
+  Job:'violet', Psalms:'gold', Psalm:'gold', Proverbs:'violet', Ecclesiastes:'violet',
+  'Song of Solomon':'rose',
+  Isaiah:'royal', Jeremiah:'royal', Lamentations:'royal', Ezekiel:'royal', Daniel:'royal',
+  Hosea:'indigo', Joel:'indigo', Amos:'indigo', Obadiah:'indigo', Jonah:'indigo',
+  Micah:'indigo', Nahum:'indigo', Habakkuk:'indigo', Zephaniah:'indigo', Haggai:'indigo',
+  Zechariah:'indigo', Malachi:'indigo',
+  Matthew:'celestial', Mark:'celestial', Luke:'celestial', John:'celestial',
+  Acts:'dawn',
+  Romans:'parchment', '1 Corinthians':'parchment', '2 Corinthians':'parchment',
+  Galatians:'parchment', Ephesians:'parchment', Philippians:'parchment', Colossians:'parchment',
+  '1 Thessalonians':'parchment', '2 Thessalonians':'parchment',
+  '1 Timothy':'parchment', '2 Timothy':'parchment', Titus:'parchment', Philemon:'parchment',
+  Hebrews:'parchment', James:'parchment', '1 Peter':'parchment', '2 Peter':'parchment',
+  '1 John':'parchment', '2 John':'parchment', '3 John':'parchment', Jude:'parchment',
+  Revelation:'crimson',
+};
+
+let targetMood = MOODS.celestial;
+const currentPrimary = new THREE.Color().copy(targetMood.primary);
+const currentSecondary = new THREE.Color().copy(targetMood.secondary);
+
+function setMoodForRef(ref) {
+  if (!ref) return;
+  const m = ref.match(/^(.+?)\s+\d/);
+  if (!m) return;
+  const book = m[1].trim();
+  const name = BOOK_MOOD[book] || 'celestial';
+  targetMood = MOODS[name];
+}
+
+// ============ Audio reactivity + mic device selection ============
+let audioCtx = null;
+let audioSource = null;
+let audioAnalyser = null;
+let audioData = null;
+let audioLevel = 0;
+let currentMicStream = null;
+
+const MIC_STORAGE_KEY = 'scripture-mic-device';
+const micMeterBar = document.getElementById('mic-meter-bar');
+const micSelect = document.getElementById('mic-select');
+
+async function populateMicList() {
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const inputs = devices.filter(d => d.kind === 'audioinput');
+    const saved = localStorage.getItem(MIC_STORAGE_KEY) || '';
+    micSelect.innerHTML = '<option value="">System default microphone</option>';
+    inputs.forEach(d => {
+      const opt = document.createElement('option');
+      opt.value = d.deviceId;
+      // Labels are only visible after mic permission granted
+      opt.textContent = d.label || `Microphone (${d.deviceId.slice(0, 6)}...)`;
+      micSelect.appendChild(opt);
+    });
+    // Restore saved device if still plugged in
+    if (saved && inputs.some(d => d.deviceId === saved)) micSelect.value = saved;
+  } catch (e) {
+    // ignore — user hasn't granted permission yet
+  }
+}
+populateMicList();
+navigator.mediaDevices?.addEventListener('devicechange', populateMicList);
+
+async function startAudioReactivity(deviceId) {
+  deviceId = deviceId ?? micSelect.value ?? localStorage.getItem(MIC_STORAGE_KEY) ?? '';
+  // Tear down old stream before requesting a new one
+  if (audioSource) { try { audioSource.disconnect(); } catch (e) {} audioSource = null; }
+  if (currentMicStream) { currentMicStream.getTracks().forEach(t => t.stop()); currentMicStream = null; }
+
+  const constraints = deviceId ? { audio: { deviceId: { exact: deviceId } } } : { audio: true };
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    currentMicStream = stream;
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (!audioAnalyser) {
+      audioAnalyser = audioCtx.createAnalyser();
+      audioAnalyser.fftSize = 256;
+      audioAnalyser.smoothingTimeConstant = 0.85;
+      audioData = new Uint8Array(audioAnalyser.frequencyBinCount);
+    }
+    audioSource = audioCtx.createMediaStreamSource(stream);
+    audioSource.connect(audioAnalyser);
+    // Now that permission is granted, device labels become visible
+    await populateMicList();
+  } catch (e) {
+    // Device may have been unplugged; fall back to system default silently
+    if (deviceId) startAudioReactivity('');
+  }
+}
+
+micSelect.addEventListener('change', () => {
+  const id = micSelect.value;
+  localStorage.setItem(MIC_STORAGE_KEY, id);
+  startAudioReactivity(id);
+});
+
+function sampleAudio() {
+  if (!audioAnalyser) return;
+  audioAnalyser.getByteFrequencyData(audioData);
+  let sum = 0;
+  for (let i = 2; i < 40; i++) sum += audioData[i];
+  const avg = sum / (38 * 255);
+  audioLevel = audioLevel * 0.82 + avg * 0.18;
+  // Drive the level meter UI (raw sample, not smoothed, so it feels responsive)
+  if (micMeterBar) {
+    const raw = (sum / (38 * 255));
+    micMeterBar.style.width = Math.min(100, raw * 300) + '%';
+  }
+}
+
+// ============ Animation loop ============
+const clock = new THREE.Clock();
+const bloomPass = composer.passes[1]; // UnrealBloomPass, index 1
+
+function animate() {
+  const t = clock.getElapsedTime();
+  sampleAudio();
+
+  // Smoothly lerp mood toward target (~2s to settle)
+  currentPrimary.lerp(targetMood.primary, 0.025);
+  currentSecondary.lerp(targetMood.secondary, 0.025);
+
+  // Audio-reactive bloom: base 0.5, up to ~1.0 on loud speech (reduced from 0.8/1.6 to avoid whitewashing)
+  bloomPass.strength = 0.5 + audioLevel * 0.5;
+
+  if (activeTheme === 'light') {
+    themes.light.children.forEach((c, i) => {
+      if (c.userData.speed) {
+        c.material.color.copy(currentPrimary);
+        c.position.x += Math.sin(t * c.userData.speed + i) * 0.005;
+        c.rotation.z = Math.sin(t * c.userData.speed * 0.3 + i) * 0.2;
+      } else {
+        c.material.color.copy(currentPrimary);
+        const s = 1 + audioLevel * 0.18;
+        c.scale.set(s, s, s);
+      }
+    });
+  } else if (activeTheme === 'stars') {
+    themes.stars.rotation.y = t * (0.02 + audioLevel * 0.03);
+    themes.stars.rotation.x = Math.sin(t * 0.1) * 0.1;
+  } else if (activeTheme === 'particles') {
+    themes.particles.userData.mat.uniforms.uTime.value = t;
+  } else if (activeTheme === 'cathedral') {
+    const cu = themes.cathedral.userData;
+    cu.pMat.uniforms.uTime.value = t;
+    cu.pMat.uniforms.uAudio.value = audioLevel;
+    cu.beamMat.uniforms.uTime.value = t;
+    // Very slow group rotation — feels like slow drift through the space
+    themes.cathedral.rotation.y = Math.sin(t * 0.03) * 0.08;
+  }
+
+  // Background fog: subtle tint toward secondary mood
+  scene.fog.color.copy(currentSecondary).multiplyScalar(0.08);
+
+  composer.render();
+  requestAnimationFrame(animate);
+}
+animate();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  composer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ============ Verse display ============
+const display = document.getElementById('verse-display');
+const verseText = document.getElementById('verse-text');
+const verseRef = document.getElementById('verse-ref');
+const statusEl = document.getElementById('status');
+
+function fitVerseText() {
+  // Scale font down for long passages so they fit within viewport
+  const el = verseText;
+  el.style.fontSize = '';
+  const maxPx = Math.min(window.innerWidth * 0.035, 52);
+  const minPx = 18;
+  let size = maxPx;
+  el.style.fontSize = size + 'px';
+  // Shrink until the text fits within 70vh height
+  const maxH = window.innerHeight * 0.7;
+  let guard = 40;
+  while (el.scrollHeight > maxH && size > minPx && guard-- > 0) {
+    size -= 2;
+    el.style.fontSize = size + 'px';
+  }
+}
+
+function showVerse(text, ref) {
+  const cleanRef = stripTranslationSuffix(ref);
+  display.classList.remove('show');
+  setMoodForRef(cleanRef);
+  setTimeout(() => {
+    verseText.textContent = '“' + text.trim() + '”';
+    verseRef.textContent = ref;
+    display.classList.add('show');
+    fitVerseText();
+    pushHistory(cleanRef, text); // store clean ref; translation is implicit in current state
+    persistState();
+  }, 400);
+}
+
+function showVerseRaw(text, ref) {
+  const cleanRef = stripTranslationSuffix(ref);
+  display.classList.remove('show');
+  setMoodForRef(cleanRef);
+  setTimeout(() => {
+    verseText.textContent = '“' + text.trim() + '”';
+    const info = TRANSLATIONS[translation];
+    verseRef.textContent = info ? `${cleanRef} · ${info.short}` : cleanRef;
+    display.classList.add('show');
+    fitVerseText();
+  }, 400);
+}
+
+function clearVerse() {
+  display.classList.remove('show');
+}
+
+window.addEventListener('resize', () => { if (display.classList.contains('show')) fitVerseText(); });
+
+// ============ Sermon playlist ============
+let playlist = [];       // array of refs like "John 3:16"
+let playlistIndex = -1;  // current position in playlist
+
+function loadPlaylist() {
+  const raw = document.getElementById('playlist-input').value;
+  const lines = raw.split('\n').map(l => l.trim()).filter(Boolean);
+  playlist = [];
+  for (const line of lines) {
+    // Parse each line as a reference — tolerates "John 3:16", "Psalm 23", etc.
+    const refs = parseReferences(line);
+    if (refs.length) playlist.push(refs[0]);
+    else playlist.push(line); // keep as typed; fetchVerse will validate
+  }
+  playlistIndex = playlist.length ? 0 : -1;
+  updatePlaylistUI();
+  persistState();
+  if (playlist.length) {
+    statusEl.textContent = `Playlist loaded: ${playlist.length} verses. Say "next" or press →.`;
+    statusEl.className = 'status';
+    // Show first verse
+    fetchVerse(playlist[0]);
+  }
+}
+
+function clearPlaylist() {
+  playlist = [];
+  playlistIndex = -1;
+  document.getElementById('playlist-input').value = '';
+  updatePlaylistUI();
+  persistState();
+}
+
+function updatePlaylistUI() {
+  const pos = document.getElementById('playlist-pos');
+  if (!playlist.length) { pos.textContent = ''; return; }
+  const nextRef = playlist[playlistIndex + 1];
+  pos.textContent = `${playlistIndex + 1} / ${playlist.length}` + (nextRef ? ` · next: ${nextRef}` : '');
+}
+
+function advancePlaylist(delta) {
+  if (!playlist.length) return false;
+  const target = playlistIndex + delta;
+  if (target < 0 || target >= playlist.length) {
+    statusEl.textContent = target < 0 ? 'Start of playlist' : 'End of playlist';
+    statusEl.className = 'status';
+    return false;
+  }
+  playlistIndex = target;
+  fetchVerse(playlist[playlistIndex]);
+  updatePlaylistUI();
+  persistState();
+  return true;
+}
+
+document.getElementById('btn-playlist-load').addEventListener('click', loadPlaylist);
+document.getElementById('btn-playlist-clear').addEventListener('click', clearPlaylist);
+
+// ============ Voice commands (short utterances) ============
+// Returns 'next' | 'previous' | 'blackout' | 'show' | null
+function detectVoiceCommand(text) {
+  const t = text.trim().toLowerCase().replace(/[^a-z ]/g, '').replace(/\s+/g, ' ').trim();
+  if (!t) return null;
+  // Only treat as command if utterance is short (≤4 words) — avoids triggering on "the next verse says..."
+  const wordCount = t.split(' ').length;
+  if (wordCount > 4) return null;
+
+  if (/^(next|next verse|next slide|next one|move on|go on|continue|keep going)$/.test(t)) return 'next';
+  if (/^(back|go back|previous|previous verse|last|last verse|one back)$/.test(t)) return 'previous';
+  if (/^(blackout|black out|hide|clear|clear screen|black screen|blank|blank screen)$/.test(t)) return 'blackout';
+  if (/^(show|show it|show verse|show the verse|display|display it)$/.test(t)) return 'show';
+  return null;
+}
+
+// ============ History + persistence ============
+const STORAGE_KEY = 'scripture-presenter-v2';
+let history = [];       // [{ref, text}]
+let historyIndex = -1;
+
+function pushHistory(ref, text) {
+  // If user navigated back then shows a new verse, truncate forward history
+  if (historyIndex < history.length - 1) history = history.slice(0, historyIndex + 1);
+  // Dedupe consecutive identical refs
+  if (history.length && history[history.length - 1].ref === ref) return;
+  history.push({ ref, text });
+  if (history.length > 50) history.shift();
+  historyIndex = history.length - 1;
+  updateHistoryUI();
+}
+
+function updateHistoryUI() {
+  const pos = document.getElementById('history-pos');
+  if (!history.length) { pos.textContent = ''; return; }
+  pos.textContent = `${historyIndex + 1} / ${history.length}`;
+}
+
+function navHistory(delta) {
+  const target = historyIndex + delta;
+  if (target < 0 || target >= history.length) return;
+  historyIndex = target;
+  const item = history[historyIndex];
+  showVerseRaw(item.text, item.ref);
+  updateHistoryUI();
+  persistState();
+}
+
+function persistState() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      history, historyIndex, translation, theme: activeTheme,
+      playlist, playlistIndex,
+    }));
+  } catch (e) {}
+}
+
+function restoreState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const s = JSON.parse(raw);
+    if (Array.isArray(s.history)) { history = s.history; historyIndex = s.historyIndex ?? history.length - 1; }
+    if (Array.isArray(s.playlist)) {
+      playlist = s.playlist; playlistIndex = s.playlistIndex ?? -1;
+      document.getElementById('playlist-input').value = playlist.join('\n');
+    }
+    if (s.translation) translation = s.translation;
+    if (s.theme) pendingTheme = s.theme;
+    updateHistoryUI();
+    updatePlaylistUI();
+    if (history.length && historyIndex >= 0 && historyIndex < history.length) {
+      const item = history[historyIndex];
+      showVerseRaw(item.text, item.ref);
+    }
+  } catch (e) {}
+}
+
+async function fetchVerse(ref) {
+  const info = TRANSLATIONS[translation] || TRANSLATIONS.kjv;
+  const badge = ' · ' + info.short;
+
+  // Local fast path for bundled translations (KJV, BBE)
+  if (info.local && loadedTranslations[translation]) {
+    const saved = flatVerses;
+    flatVerses = loadedTranslations[translation];
+    const local = findLocalVerse(ref);
+    flatVerses = saved;
+    if (local) {
+      showVerse(local.text, local.ref + badge);
+      statusEl.textContent = 'Showing ' + local.ref + ' (' + info.short + ')';
+      statusEl.className = 'status';
+      return true;
+    }
+  }
+
+  statusEl.textContent = `Looking up ${ref} in ${info.short}...`;
+  statusEl.className = 'status';
+  try {
+    const url = `https://bible-api.com/${encodeURIComponent(ref)}?translation=${translation}`;
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('not found');
+    const data = await r.json();
+    if (data.error) throw new Error(data.error);
+    showVerse(data.text, data.reference + badge);
+    statusEl.textContent = `Showing ${data.reference} (${info.short})`;
+    return true;
+  } catch (err) {
+    statusEl.textContent = `Could not find "${ref}" in ${info.short}`;
+    statusEl.className = 'status error';
+    return false;
+  }
+}
+
+// ============ Bible data (translation-aware, loaded on demand) ============
+let bibleLoaded = false;
+let flatVerses = []; // {book, chapter, verse, ref, text, norm}
+let translation = 'kjv';
+const loadedTranslations = {}; // cache: {kjv: [...verses], bbe: [...verses]}
+
+async function loadBible(tr) {
+  tr = tr || 'kjv';
+  if (loadedTranslations[tr]) {
+    // KJV is always the canonical search dataset
+    if (tr === 'kjv') { flatVerses = loadedTranslations[tr]; bibleLoaded = true; }
+    statusEl.textContent = `Ready · ${tr.toUpperCase()} loaded`;
+    statusEl.className = 'status';
+    return;
+  }
+  statusEl.textContent = `Loading Bible (${tr.toUpperCase()})...`;
+  statusEl.className = 'status';
+  const urls = [
+    `https://cdn.jsdelivr.net/gh/thiagobodruk/bible@master/json/en_${tr}.json`,
+    `https://raw.githubusercontent.com/thiagobodruk/bible/master/json/en_${tr}.json`,
+  ];
+  for (const url of urls) {
+    try {
+      const r = await fetch(url);
+      if (!r.ok) continue;
+      let txt = await r.text();
+      txt = txt.replace(/^\uFEFF/, '').replace(/^\ufffd\ufffd/, '');
+      const data = JSON.parse(txt);
+      const verses = [];
+      for (const b of data) {
+        const bookName = b.name || b.book;
+        for (let c = 0; c < b.chapters.length; c++) {
+          for (let v = 0; v < b.chapters[c].length; v++) {
+            const text = b.chapters[c][v].replace(/\[[^\]]*\]/g, '').replace(/[{}]/g, '').replace(/\s+/g, ' ').trim();
+            const norm = text.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+            const words = norm.split(' ');
+            verses.push({
+              book: bookName, chapter: c + 1, verse: v + 1,
+              ref: `${bookName} ${c + 1}:${v + 1}`,
+              text, norm, words, wordSet: new Set(words),
+            });
+          }
+        }
+      }
+      loadedTranslations[tr] = verses;
+      // Only KJV becomes the search dataset — keeps paraphrase search consistent
+      if (tr === 'kjv') { flatVerses = verses; bibleLoaded = true; }
+      statusEl.textContent = `Ready · ${tr.toUpperCase()} · ${verses.length.toLocaleString()} verses loaded`;
+      return;
+    } catch (e) {}
+  }
+  statusEl.textContent = `Could not load ${tr.toUpperCase()} — online lookups still work.`;
+  statusEl.className = 'status error';
+}
+
+// Translation registry. `local` = bundled JSON for in-memory search; others fetch on-demand from bible-api.com.
+// `aliases` are spoken phrases that map to this translation ID (used for voice commands like "show in WEB").
+const TRANSLATIONS = {
+  kjv:      { short: 'KJV',   name: 'King James Version',    local: true,  aliases: ['king james', 'kjv', 'authorized', 'classic', 'classical'] },
+  web:      { short: 'WEB',   name: 'World English Bible',   local: false, aliases: ['world english', 'web', 'world english bible'] },
+  webbe:    { short: 'WEBBE', name: 'WEB British Edition',   local: false, aliases: ['british english', 'webbe'] },
+  asv:      { short: 'ASV',   name: 'American Standard',     local: false, aliases: ['american standard', 'asv'] },
+  ylt:      { short: 'YLT',   name: "Young's Literal",       local: false, aliases: ['young', "young's literal", 'ylt', 'literal translation'] },
+  bbe:      { short: 'BBE',   name: 'Basic English',         local: true,  aliases: ['basic english', 'bbe', 'modern', 'simple', 'simple english'] },
+  'oeb-cw': { short: 'OEB',   name: 'Open English Bible',    local: false, aliases: ['open english', 'oeb'] },
+};
+
+// Translations that aren't in our free-API set — politely tell the pastor they need a license.
+const UNSUPPORTED_HINTS = {
+  niv: 'NIV', nkjv: 'NKJV', nlt: 'NLT', esv: 'ESV',
+  msg: 'Message', message: 'Message',
+  csb: 'CSB', nasb: 'NASB',
+  amp: 'Amplified', amplified: 'Amplified',
+  nrsv: 'NRSV', nlv: 'NLV', net: 'NET',
+};
+
+async function switchTranslation(tr) {
+  if (!TRANSLATIONS[tr]) return false;
+  translation = tr;
+  document.getElementById('translation-select').value = tr;
+  persistState();
+
+  const info = TRANSLATIONS[tr];
+  if (info.local) {
+    await loadBible(tr);
+  } else {
+    statusEl.textContent = `Translation: ${info.short} — ${info.name} (online)`;
+    statusEl.className = 'status';
+  }
+  // Refresh current verse in new translation (search data stays KJV/BBE for paraphrase lookup)
+  const cur = getCurrentRef();
+  if (cur) fetchVerse(stripTranslationSuffix(cur));
+  return true;
+}
+
+function stripTranslationSuffix(ref) {
+  return ref.replace(/\s*·\s*[A-Z]+$/, '').trim();
+}
+
+document.getElementById('translation-select').addEventListener('change', (e) => switchTranslation(e.target.value));
+
+// Detect spoken translation switch: "show in WEB", "amplified please", "KJV version", etc.
+function detectTranslationCommand(text) {
+  const t = text.trim().toLowerCase().replace(/[^a-z' ]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t || t.split(' ').length > 6) return null;
+  for (const [id, tr] of Object.entries(TRANSLATIONS)) {
+    for (const alias of tr.aliases) {
+      const a = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const patterns = [
+        new RegExp(`^(show|give|read|display)(\\s+(it|this|me|that))?\\s+in\\s+${a}$`),
+        new RegExp(`^in\\s+${a}\\s*(please|version)?$`),
+        new RegExp(`^${a}\\s+(please|version|translation|it|bible)$`),
+        new RegExp(`^switch(\\s+to)?\\s+${a}$`),
+        new RegExp(`^(use|change to)\\s+${a}$`),
+        new RegExp(`^${a}$`),
+      ];
+      for (const rx of patterns) if (rx.test(t)) return { id, supported: true };
+    }
+  }
+  // Unsupported but recognizable (NIV, ESV, etc.) — give a helpful message instead of silent fail
+  for (const [key, label] of Object.entries(UNSUPPORTED_HINTS)) {
+    const rx = new RegExp(`\\b${key}\\b`);
+    if (rx.test(t)) {
+      const startsWithCmd = /^(show|in|switch|use|change|give|read)\b/.test(t);
+      const endsWithCmd = /\b(please|version|translation|bible|instead)$/.test(t);
+      if (startsWithCmd || endsWithCmd || t === key) {
+        return { id: key, supported: false, label };
+      }
+    }
+  }
+  return null;
+}
+
+// What verse is currently on screen? Returns a ref like "John 3:16" or null.
+function getCurrentRef() {
+  if (history.length && historyIndex >= 0 && historyIndex < history.length) {
+    return history[historyIndex].ref;
+  }
+  return null;
+}
+
+// Given a ref, return the ref of the next/previous verse in the same book.
+// Handles whole-chapter refs, verse ranges, and chapter boundaries.
+// Returns null at book boundaries.
+function getAdjacentVerseRef(currentRef, delta) {
+  if (!bibleLoaded || !currentRef) return null;
+  const m = currentRef.match(/^(.+?)\s+(\d+)(?::(\d+)(?:-(\d+))?)?$/);
+  if (!m) return null;
+  let book = m[1].trim();
+  if (book === 'Psalm') book = 'Psalms';
+  const ch = parseInt(m[2]);
+  const v1 = m[3] ? parseInt(m[3]) : null;
+  const vEnd = m[4] ? parseInt(m[4]) : v1;
+
+  const bookLower = book.toLowerCase();
+  const inCh = flatVerses.filter(v => v.book.toLowerCase() === bookLower && v.chapter === ch);
+  if (!inCh.length) return null;
+
+  // Whole chapter ref: next → ch:1, previous → last verse of previous chapter
+  if (v1 === null) {
+    if (delta > 0) return `${book} ${ch}:1`;
+    const prev = flatVerses.filter(v => v.book.toLowerCase() === bookLower && v.chapter === ch - 1);
+    return prev.length ? `${book} ${ch - 1}:${prev.length}` : null;
+  }
+
+  // Verse ref: advance within chapter
+  const target = delta > 0 ? vEnd + 1 : v1 - 1;
+  if (target >= 1 && target <= inCh.length) return `${book} ${ch}:${target}`;
+
+  // Cross chapter boundary
+  if (delta > 0) {
+    const next = flatVerses.filter(v => v.book.toLowerCase() === bookLower && v.chapter === ch + 1);
+    return next.length ? `${book} ${ch + 1}:1` : null;
+  } else {
+    const prev = flatVerses.filter(v => v.book.toLowerCase() === bookLower && v.chapter === ch - 1);
+    return prev.length ? `${book} ${ch - 1}:${prev.length}` : null;
+  }
+}
+
+function findLocalVerse(ref) {
+  if (!bibleLoaded) return null;
+  const m = ref.match(/^(.+?)\s+(\d+)(?::(\d+)(?:-(\d+))?)?$/);
+  if (!m) return null;
+  let book = m[1].trim();
+  const ch = parseInt(m[2]);
+  const v1 = m[3] ? parseInt(m[3]) : null;
+  const v2 = m[4] ? parseInt(m[4]) : null;
+
+  // Normalize "Psalm" → "Psalms" (dataset uses plural)
+  const bookAliases = { 'Psalm': 'Psalms' };
+  if (bookAliases[book]) book = bookAliases[book];
+
+  const bookLower = book.toLowerCase();
+  const verses = flatVerses.filter(v => v.book.toLowerCase() === bookLower && v.chapter === ch);
+  if (!verses.length) return null;
+
+  if (v1 === null) {
+    return { ref: `${book} ${ch}`, text: verses.map(v => v.text).join(' ') };
+  }
+  const end = v2 || v1;
+  const selected = verses.filter(v => v.verse >= v1 && v.verse <= end);
+  if (!selected.length) return null;
+  return {
+    ref: `${book} ${ch}:${v1}${v2 ? '-' + v2 : ''}`,
+    text: selected.map(v => v.text).join(' '),
+  };
+}
+
+const STOP_WORDS = new Set('the a an is are was were be been being of to for in on at and or but with by from it its this that these those he she they we us our your their his her my me i you have has had do does did will would should could can may might am as if so not no there here what which who whom whose when where why how all any some each every one two other another shall unto upon said say says them then than thee thou thy thine ye yea o lo now yet also very more most many much such only own same after before above below out up down off over under into onto about against among between through about around'.split(/\s+/).filter(Boolean));
+
+// Famous modern-translation paraphrases → reference. Bridges wording gaps (KJV "thoughts" vs NIV "plans") for the most-quoted verses.
+const FAMOUS_PARAPHRASES = [
+  [/plans (i|to) have for you/i, 'Jeremiah 29:11'],
+  [/plans to prosper you/i, 'Jeremiah 29:11'],
+  [/future and a hope/i, 'Jeremiah 29:11'],
+  [/go and make disciples/i, 'Matthew 28:19'],
+  [/you are the light of the world/i, 'Matthew 5:14'],
+  [/salt of the earth/i, 'Matthew 5:13'],
+  [/lay up (for yourselves )?treasures in heaven/i, 'Matthew 6:20'],
+  [/new heart/i, 'Ezekiel 36:26'],
+  [/all things (work together |are working )for (the )?good/i, 'Romans 8:28'],
+  [/more than conquerors/i, 'Romans 8:37'],
+  [/gift of god is eternal life/i, 'Romans 6:23'],
+  [/by grace (you|we|ye) (have been|are) saved through faith/i, 'Ephesians 2:8'],
+  [/spirit of fear/i, '2 Timothy 1:7'],
+  [/spirit of power (and of )?love/i, '2 Timothy 1:7'],
+  [/those who (hope|wait) (in|on|upon) the lord/i, 'Isaiah 40:31'],
+  [/mount up with wings (like|as) eagles/i, 'Isaiah 40:31'],
+  [/be strong and (of good )?courage/i, 'Joshua 1:9'],
+  [/be still and know/i, 'Psalms 46:10'],
+  [/my shepherd i shall not want/i, 'Psalms 23:1'],
+  [/valley of the shadow/i, 'Psalms 23:4'],
+  [/cup (runneth|overflows)/i, 'Psalms 23:5'],
+  [/fearfully and wonderfully made/i, 'Psalms 139:14'],
+  [/your word is a lamp/i, 'Psalms 119:105'],
+  [/light (unto|to) my path/i, 'Psalms 119:105'],
+  [/gave his only (begotten )?son/i, 'John 3:16'],
+  [/way (and |)the truth (and |)the life/i, 'John 14:6'],
+  [/peace (i give unto you|be with you|of god)/i, 'John 14:27'],
+  [/love is patient,? love is kind/i, '1 Corinthians 13:4'],
+  [/greatest of these is love/i, '1 Corinthians 13:13'],
+  [/fruit of the spirit/i, 'Galatians 5:22'],
+  [/all things through (christ|him)/i, 'Philippians 4:13'],
+  [/peace (of|that passes|which surpasses|that passeth) (all )?understanding/i, 'Philippians 4:7'],
+  [/do not be anxious/i, 'Philippians 4:6'],
+  [/faith is the (assurance|substance)/i, 'Hebrews 11:1'],
+  [/word (of god|became flesh)/i, 'John 1:14'],
+  [/in the beginning/i, 'Genesis 1:1'],
+];
+
+function checkParaphraseMap(text) {
+  for (const [rx, ref] of FAMOUS_PARAPHRASES) {
+    if (rx.test(text)) return ref;
+  }
+  return null;
+}
+
+// Longest common subsequence of word arrays (both typically ≤50)
+function lcsLength(a, b) {
+  const m = a.length, n = b.length;
+  if (!m || !n) return 0;
+  const prev = new Array(n + 1).fill(0);
+  const curr = new Array(n + 1).fill(0);
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      curr[j] = a[i - 1] === b[j - 1] ? prev[j - 1] + 1 : Math.max(curr[j - 1], prev[j]);
+    }
+    for (let k = 0; k <= n; k++) prev[k] = curr[k];
+  }
+  return prev[n];
+}
+
+// Two-stage verse search:
+//   1. Exact contiguous phrase match (high confidence when found)
+//   2. LCS + density-based match for paraphrases and translation differences
+function searchByContent(text, topN = 5) {
+  if (!bibleLoaded || flatVerses.length === 0) return [];
+  const words = text.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
+  if (words.length < 3) return [];
+  const recent = words.slice(-16);
+
+  // Stage 1: contiguous phrase match
+  for (let len = Math.min(recent.length, 6); len >= 3; len--) {
+    const hits = new Map();
+    for (let start = 0; start <= recent.length - len; start++) {
+      const slice = recent.slice(start, start + len);
+      if (slice.every(w => STOP_WORDS.has(w))) continue;
+      const phrase = slice.join(' ');
+      for (const v of flatVerses) {
+        if (v.norm.includes(phrase)) {
+          const e = hits.get(v.ref);
+          if (!e || e.score < len) hits.set(v.ref, { verse: v, score: len, phrase });
+        }
+      }
+    }
+    if (hits.size > 0) {
+      return [...hits.values()]
+        .sort((a, b) => b.score - a.score)
+        .slice(0, topN)
+        .map(h => ({ ref: h.verse.ref, text: h.verse.text, phrase: h.phrase, score: h.score, totalMatches: hits.size, mode: 'phrase' }));
+    }
+  }
+
+  // Stage 2: LCS-based paraphrase match
+  if (recent.length < 5) return [];
+  const uniq = new Set(recent);
+  const candidates = [];
+  for (const v of flatVerses) {
+    let shared = 0, distinctive = 0;
+    for (const w of uniq) if (v.wordSet.has(w)) { shared++; if (!STOP_WORDS.has(w)) distinctive++; }
+    if (shared < 3 || distinctive < 1) continue;
+    const lcs = lcsLength(recent, v.words);
+    if (lcs >= 4 && lcs / recent.length >= 0.5) {
+      const density = lcs / Math.sqrt(v.words.length);
+      candidates.push({ verse: v, score: lcs, distinctive, density });
+    }
+  }
+  candidates.sort((a, b) => b.density - a.density || b.score - a.score || b.distinctive - a.distinctive);
+  return candidates.slice(0, topN).map(h => ({
+    ref: h.verse.ref, text: h.verse.text, score: h.score,
+    totalMatches: candidates.length, mode: 'paraphrase',
+  }));
+}
+
+document.getElementById('btn-show').addEventListener('click', () => {
+  const v = document.getElementById('verse-input').value.trim();
+  if (v) fetchVerse(v);
+});
+document.getElementById('verse-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') document.getElementById('btn-show').click();
+});
+document.getElementById('btn-clear').addEventListener('click', clearVerse);
+
+// ============ Verse reference parsing ============
+const BOOKS = [
+  'Genesis','Exodus','Leviticus','Numbers','Deuteronomy','Joshua','Judges','Ruth',
+  '1 Samuel','2 Samuel','1 Kings','2 Kings','1 Chronicles','2 Chronicles','Ezra','Nehemiah',
+  'Esther','Job','Psalms','Psalm','Proverbs','Ecclesiastes','Song of Solomon','Isaiah',
+  'Jeremiah','Lamentations','Ezekiel','Daniel','Hosea','Joel','Amos','Obadiah','Jonah',
+  'Micah','Nahum','Habakkuk','Zephaniah','Haggai','Zechariah','Malachi',
+  'Matthew','Mark','Luke','John','Acts','Romans','1 Corinthians','2 Corinthians',
+  'Galatians','Ephesians','Philippians','Colossians','1 Thessalonians','2 Thessalonians',
+  '1 Timothy','2 Timothy','Titus','Philemon','Hebrews','James','1 Peter','2 Peter',
+  '1 John','2 John','3 John','Jude','Revelation'
+];
+
+const NUM_WORDS = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16,
+  seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40,
+  fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100,
+  first: 1, second: 2, third: 3,
+};
+
+function wordToNum(s) {
+  s = s.toLowerCase().trim().replace(/\s+and\s+/g, ' ');
+  if (/^\d+$/.test(s)) return parseInt(s);
+  if (NUM_WORDS[s] !== undefined) return NUM_WORDS[s];
+  const parts = s.split(/\s+/);
+  // "one hundred", "two hundred nineteen", "one hundred twenty three"
+  if (parts.length >= 2 && parts[1] === 'hundred') {
+    const h = NUM_WORDS[parts[0]];
+    if (!h) return null;
+    let total = h * 100;
+    if (parts.length === 2) return total;
+    if (parts.length === 3 && NUM_WORDS[parts[2]] !== undefined) return total + NUM_WORDS[parts[2]];
+    if (parts.length === 4 && NUM_WORDS[parts[2]] !== undefined && NUM_WORDS[parts[3]] !== undefined) {
+      return total + NUM_WORDS[parts[2]] + NUM_WORDS[parts[3]];
+    }
+  }
+  // "twenty three"
+  if (parts.length === 2 && NUM_WORDS[parts[0]] !== undefined && NUM_WORDS[parts[1]] !== undefined) {
+    return NUM_WORDS[parts[0]] + NUM_WORDS[parts[1]];
+  }
+  return null;
+}
+
+// Build book regex: match "John", "1 John", "first John", "1st John", etc.
+const bookAlts = BOOKS.map(b => {
+  const m = b.match(/^(\d)\s(.+)$/);
+  if (m) {
+    const n = m[1], name = m[2];
+    const word = n === '1' ? 'first' : n === '2' ? 'second' : 'third';
+    return `(?:${n}(?:st|nd|rd)?\\s+|${word}\\s+)${name}`;
+  }
+  return b;
+}).join('|');
+
+// Matches: "John 3:16", "John 3 16", "John chapter 3 verse 16", "Psalm 23", "John three sixteen"
+// IMPORTANT: only allow tens+ones as a compound (twenty-three), NOT arbitrary pairs like "three sixteen"
+// otherwise "three sixteen" gets greedily captured as a single number instead of chapter:verse.
+const ones = 'one|two|three|four|five|six|seven|eight|nine';
+const teens = 'ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen';
+const tens = 'twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety';
+const numToken = `(?:\\d+|(?:${tens})(?:\\s+(?:${ones}))?|(?:${ones})\\s+hundred(?:\\s+(?:and\\s+)?(?:(?:${tens})(?:\\s+(?:${ones}))?|${teens}|${ones}))?|${teens}|${ones}|hundred)`;
+const verseRegex = new RegExp(
+  `\\b(${bookAlts})\\s+(?:chapter\\s+)?(${numToken})(?:\\s*(?::|verse|verses|,)?\\s*(${numToken})(?:\\s*(?:-|to|through)\\s*(${numToken}))?)?`,
+  'gi'
+);
+
+function normalizeBook(raw) {
+  raw = raw.toLowerCase().replace(/\s+/g, ' ').trim();
+  raw = raw.replace(/^first\s+/, '1 ').replace(/^second\s+/, '2 ').replace(/^third\s+/, '3 ');
+  raw = raw.replace(/^(\d)(?:st|nd|rd)?\s+/, '$1 ');
+  for (const book of BOOKS) {
+    if (book.toLowerCase() === raw) return book;
+  }
+  return null;
+}
+
+function parseReferences(text) {
+  const hits = [];
+  let m;
+  verseRegex.lastIndex = 0;
+  while ((m = verseRegex.exec(text)) !== null) {
+    const book = normalizeBook(m[1]);
+    const ch = wordToNum(m[2]);
+    const v1 = m[3] ? wordToNum(m[3]) : null;
+    const v2 = m[4] ? wordToNum(m[4]) : null;
+    if (!book || !ch) continue;
+    let ref = `${book} ${ch}`;
+    if (v1) ref += `:${v1}`;
+    if (v2) ref += `-${v2}`;
+    hits.push(ref);
+  }
+  return hits;
+}
+
+// ============ Speech recognition ============
+const transcriptEl = document.getElementById('transcript');
+const transcriptText = document.getElementById('transcript-text');
+const btnListen = document.getElementById('btn-listen');
+
+let recognition = null;
+let listening = false;
+let lastShownRef = null;
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!SR) {
+  btnListen.disabled = true;
+  btnListen.textContent = 'Speech not supported';
+  btnListen.title = 'Use Chrome or Edge for speech recognition';
+} else {
+  recognition = new SR();
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  recognition.lang = 'en-US';
+
+  recognition.onstart = () => {
+    listening = true;
+    btnListen.textContent = '■ Stop Listening';
+    btnListen.classList.add('active');
+    statusEl.textContent = '🎤 Listening... speak a reference or quote a verse';
+    statusEl.className = 'status listening';
+    transcriptEl.classList.add('show');
+    transcriptText.innerHTML = '<div class="heard" style="opacity:0.5">(waiting for speech...)</div>';
+  };
+
+  recognition.onend = () => {
+    if (listening) {
+      // Resilient restart: recognition sometimes ends between utterances. Short delay + one retry handles the race where start() is called before the engine fully tore down.
+      setTimeout(() => {
+        try { recognition.start(); }
+        catch (e) { setTimeout(() => { try { recognition.start(); } catch (e2) {} }, 400); }
+      }, 60);
+    } else {
+      btnListen.textContent = '▶ Start Listening';
+      btnListen.classList.remove('active');
+      transcriptEl.classList.remove('show');
+    }
+  };
+
+  recognition.onerror = (e) => {
+    const msgs = {
+      'not-allowed': 'Microphone blocked. Click the 🔒 in the address bar → allow mic.',
+      'no-speech': 'No speech detected — try speaking louder.',
+      'audio-capture': 'No microphone found.',
+      'network': 'Network error (speech uses Google servers — check connection).',
+    };
+    statusEl.textContent = msgs[e.error] || ('Speech error: ' + e.error);
+    statusEl.className = 'status error';
+    if (e.error === 'not-allowed' || e.error === 'audio-capture') {
+      listening = false;
+    }
+  };
+
+  let finalBuffer = '';
+  let lastRefTime = 0;
+  let lastSearchKey = '';
+
+  const escapeHtml = (s) => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  function renderTranscript(heardText, directRef, suggestions) {
+    let html = `<div class="heard">${escapeHtml(heardText.trim().slice(-220))}</div>`;
+    if (directRef) {
+      html += `<div class="hit">→ ${escapeHtml(directRef)}</div>`;
+    } else if (suggestions && suggestions.length) {
+      html += `<div class="label">Did you mean</div>`;
+      for (const s of suggestions) {
+        const preview = s.text.length > 90 ? s.text.slice(0, 90) + '…' : s.text;
+        html += `<div class="suggestion" data-ref="${escapeHtml(s.ref)}">
+          <span class="sref">${escapeHtml(s.ref)}</span>
+          <span class="stext">"${escapeHtml(preview)}"</span>
+        </div>`;
+      }
+    }
+    transcriptText.innerHTML = html;
+  }
+
+  // Click a suggestion to show it
+  transcriptText.addEventListener('click', (e) => {
+    const s = e.target.closest('.suggestion');
+    if (s) fetchVerse(s.dataset.ref);
+  });
+
+  recognition.onresult = (event) => {
+    let newFinal = '';
+    let interim = '';
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const r = event.results[i];
+      // Always add trailing space so segments never glue together ("forI" bug)
+      const seg = r[0].transcript.trim();
+      if (!seg) continue;
+      if (r.isFinal) newFinal += seg + ' ';
+      else interim += seg + ' ';
+    }
+    if (newFinal) finalBuffer = (finalBuffer + ' ' + newFinal).slice(-500);
+
+    const searchText = (finalBuffer + ' ' + interim).slice(-400);
+
+    // Priority 0a: translation-switch command ("show in WEB", "amplified please", "KJV")
+    if (newFinal) {
+      const trCmd = detectTranslationCommand(newFinal);
+      if (trCmd) {
+        if (trCmd.supported) {
+          switchTranslation(trCmd.id);
+          statusEl.textContent = `Switched to ${TRANSLATIONS[trCmd.id].short}`;
+          statusEl.className = 'status listening';
+        } else {
+          statusEl.textContent = `${trCmd.label} requires a paid license — not available.`;
+          statusEl.className = 'status error';
+        }
+        finalBuffer = '';
+        lastSearchKey = '';
+        renderTranscript(newFinal, null, null);
+        return;
+      }
+    }
+
+    // Priority 0b: voice commands ("next", "back", "blackout") — only fire on final speech, to avoid acting on half-heard words
+    if (newFinal) {
+      const cmd = detectVoiceCommand(newFinal);
+      if (cmd) {
+        if (cmd === 'next') {
+          if (playlist.length) advancePlaylist(1);
+          else {
+            // No playlist: step to the next verse in the current chapter
+            const nextRef = getAdjacentVerseRef(getCurrentRef(), 1);
+            if (nextRef) fetchVerse(nextRef);
+            else if (history.length) navHistory(1);
+            else statusEl.textContent = 'Speak a verse first (e.g. "John 3:16")';
+          }
+        } else if (cmd === 'previous') {
+          if (playlist.length) advancePlaylist(-1);
+          else {
+            const prevRef = getAdjacentVerseRef(getCurrentRef(), -1);
+            if (prevRef) fetchVerse(prevRef);
+            else if (history.length) navHistory(-1);
+          }
+        } else if (cmd === 'blackout') {
+          clearVerse();
+        } else if (cmd === 'show') {
+          // Show the first suggestion from the previous render, if any
+          const firstSug = transcriptText.querySelector('.suggestion');
+          if (firstSug) fetchVerse(firstSug.dataset.ref);
+        }
+        statusEl.textContent = `Voice: ${cmd}`;
+        statusEl.className = 'status listening';
+        finalBuffer = '';
+        lastSearchKey = '';
+        renderTranscript(newFinal, null, null);
+        return;
+      }
+    }
+
+    // Priority 1: direct verse reference spoken ("John three sixteen")
+    const refs = parseReferences(searchText);
+    if (refs.length) {
+      const ref = refs[refs.length - 1];
+      renderTranscript(searchText, ref, null);
+      const now = Date.now();
+      if (ref !== lastShownRef || now - lastRefTime > 8000) {
+        lastShownRef = ref;
+        lastRefTime = now;
+        fetchVerse(ref);
+        finalBuffer = '';
+      }
+      return;
+    }
+
+    // Priority 2: famous paraphrase detected (bridges modern translation wording)
+    if (newFinal) {
+      const paraphraseRef = checkParaphraseMap(searchText);
+      if (paraphraseRef) {
+        renderTranscript(searchText, paraphraseRef, null);
+        const now = Date.now();
+        if (paraphraseRef !== lastShownRef || now - lastRefTime > 8000) {
+          lastShownRef = paraphraseRef;
+          lastRefTime = now;
+          fetchVerse(paraphraseRef);
+          finalBuffer = '';
+        }
+        return;
+      }
+    }
+
+    // Priority 3: pastor quotes verse content — find matching verses
+    if (newFinal && bibleLoaded) {
+      const key = searchText.trim().slice(-120);
+      if (key !== lastSearchKey) {
+        lastSearchKey = key;
+        const suggestions = searchByContent(searchText, 3);
+        renderTranscript(searchText, null, suggestions);
+
+        // Auto-show only on highly confident unambiguous matches.
+        // Phrase mode: ≥5 contiguous words. Keyword mode: never auto-show (paraphrase matches are too fuzzy to flash without confirmation).
+        const top = suggestions[0];
+        const highConfidence = top && top.mode === 'phrase' && top.score >= 5 && top.totalMatches === 1;
+        if (highConfidence) {
+          const ref = suggestions[0].ref;
+          const now = Date.now();
+          if (ref !== lastShownRef || now - lastRefTime > 8000) {
+            lastShownRef = ref;
+            lastRefTime = now;
+            fetchVerse(ref);
+            finalBuffer = '';
+          }
+        }
+        return;
+      }
+    }
+    renderTranscript(searchText, null, null);
+  };
+
+  btnListen.addEventListener('click', () => {
+    if (listening) {
+      listening = false;
+      recognition.stop();
+    } else {
+      lastShownRef = null;
+      startAudioReactivity(); // parallel: also start mic analyser for bloom pulse
+      requestWakeLock();      // keep the screen awake
+      try { recognition.start(); } catch (e) { statusEl.textContent = 'Could not start: ' + e.message; }
+    }
+  });
+}
+
+// ============ Navigation buttons ============
+// Prev/Next precedence: playlist → adjacent verse in current chapter → history
+function stepForward() {
+  if (playlist.length) { advancePlaylist(1); return; }
+  const nextRef = getAdjacentVerseRef(getCurrentRef(), 1);
+  if (nextRef) fetchVerse(nextRef);
+  else navHistory(1);
+}
+function stepBackward() {
+  if (playlist.length) { advancePlaylist(-1); return; }
+  const prevRef = getAdjacentVerseRef(getCurrentRef(), -1);
+  if (prevRef) fetchVerse(prevRef);
+  else navHistory(-1);
+}
+document.getElementById('btn-prev').addEventListener('click', stepBackward);
+document.getElementById('btn-next').addEventListener('click', stepForward);
+document.getElementById('btn-blackout').addEventListener('click', clearVerse);
+
+// ============ Screen Wake Lock — keeps the Mac awake during long sermons ============
+let wakeLock = null;
+async function requestWakeLock() {
+  if (!('wakeLock' in navigator)) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => { wakeLock = null; });
+  } catch (e) { /* quietly fail — Wake Lock is a best-effort enhancement */ }
+}
+// Re-acquire when tab regains focus (OS may release it when hidden)
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && listening && !wakeLock) requestWakeLock();
+});
+
+// ============ Keyboard shortcuts ============
+document.addEventListener('keydown', (e) => {
+  // Don't hijack keys while the user is typing in an input, textarea, or dropdown
+  if (e.target.matches('input, textarea, select')) return;
+  if (e.key === 'h' || e.key === 'H') {
+    document.getElementById('panel').classList.toggle('hidden');
+  } else if (e.key === 'f' || e.key === 'F') {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+    else document.exitFullscreen();
+  } else if (e.key === 'Escape') {
+    clearVerse();
+  } else if (e.key === 'ArrowLeft') {
+    stepBackward();
+  } else if (e.key === 'ArrowRight') {
+    stepForward();
+  }
+});
+
+// ============ Startup ============
+let pendingTheme = null;
+restoreState();
+if (pendingTheme) setTheme(pendingTheme);
+// Sync translation dropdown to restored value
+document.getElementById('translation-select').value = translation;
+// Always load KJV locally for paraphrase search (even if display translation is different)
+loadBible('kjv').then(() => {
+  // If current display translation is local-different (BBE), also load it
+  if (translation !== 'kjv' && TRANSLATIONS[translation]?.local) loadBible(translation);
+});
+</script>
+</body>
+</html>

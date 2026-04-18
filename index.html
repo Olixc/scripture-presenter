@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Three.js — Amazing Capabilities</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #05050a; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #fff; }
+  canvas { display: block; }
+  #overlay {
+    position: fixed; top: 20px; left: 20px; z-index: 10;
+    background: rgba(10, 10, 20, 0.55); backdrop-filter: blur(10px);
+    padding: 16px 20px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.08);
+    max-width: 320px; line-height: 1.5;
+  }
+  #overlay h1 { margin: 0 0 6px; font-size: 16px; font-weight: 600; letter-spacing: 0.5px; }
+  #overlay p { margin: 0; font-size: 13px; opacity: 0.8; }
+  #overlay .hint { margin-top: 10px; font-size: 11px; opacity: 0.55; text-transform: uppercase; letter-spacing: 1px; }
+  #controls {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    z-index: 10; display: flex; gap: 8px;
+    background: rgba(10, 10, 20, 0.55); backdrop-filter: blur(10px);
+    padding: 10px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.08);
+  }
+  #controls button {
+    background: rgba(255,255,255,0.06); color: #fff; border: 1px solid rgba(255,255,255,0.1);
+    padding: 8px 14px; border-radius: 8px; cursor: pointer; font-size: 12px;
+    transition: all 0.2s; letter-spacing: 0.5px;
+  }
+  #controls button:hover { background: rgba(120, 180, 255, 0.2); border-color: rgba(120, 180, 255, 0.4); }
+  #controls button.active { background: rgba(120, 180, 255, 0.3); border-color: rgba(120, 180, 255, 0.6); }
+</style>
+</head>
+<body>
+<div id="overlay">
+  <h1>Three.js Showcase</h1>
+  <p>GPU particles, physical materials, dynamic lighting, and post-processing bloom.</p>
+  <div class="hint">Move mouse · scroll to zoom</div>
+</div>
+<div id="controls">
+  <button data-scene="particles" class="active">Particles</button>
+  <button data-scene="crystal">Crystal</button>
+  <button data-scene="wave">Wave Grid</button>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x05050a, 0.018);
+
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 500);
+camera.position.set(0, 2, 16);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.05;
+controls.minDistance = 6;
+controls.maxDistance = 40;
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.9, 0.6, 0.2);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+const ambient = new THREE.AmbientLight(0x334466, 0.4);
+scene.add(ambient);
+const keyLight = new THREE.PointLight(0x88bbff, 80, 50);
+keyLight.position.set(6, 8, 6);
+scene.add(keyLight);
+const rimLight = new THREE.PointLight(0xff66aa, 60, 50);
+rimLight.position.set(-6, -4, -6);
+scene.add(rimLight);
+
+const sceneGroups = {
+  particles: new THREE.Group(),
+  crystal: new THREE.Group(),
+  wave: new THREE.Group(),
+};
+Object.values(sceneGroups).forEach(g => { g.visible = false; scene.add(g); });
+
+// ---------- Scene 1: GPU Particle Galaxy ----------
+{
+  const N = 25000;
+  const positions = new Float32Array(N * 3);
+  const colors = new Float32Array(N * 3);
+  const scales = new Float32Array(N);
+  const palette = [new THREE.Color(0x66ccff), new THREE.Color(0xff66aa), new THREE.Color(0xffcc66)];
+  for (let i = 0; i < N; i++) {
+    const r = Math.pow(Math.random(), 0.5) * 10;
+    const branch = (i % 3) * ((Math.PI * 2) / 3);
+    const spin = r * 0.6;
+    const rand = () => (Math.random() - 0.5) * Math.pow(Math.random(), 3) * 2;
+    const x = Math.cos(branch + spin) * r + rand();
+    const y = rand() * 0.8;
+    const z = Math.sin(branch + spin) * r + rand();
+    positions.set([x, y, z], i * 3);
+    const c = palette[i % 3].clone().lerp(new THREE.Color(0x000010), r / 12);
+    colors.set([c.r, c.g, c.b], i * 3);
+    scales[i] = Math.random();
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('aScale', new THREE.BufferAttribute(scales, 1));
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uSize: { value: 30 * renderer.getPixelRatio() } },
+    vertexShader: `
+      attribute float aScale;
+      varying vec3 vColor;
+      uniform float uTime;
+      uniform float uSize;
+      void main() {
+        vec3 p = position;
+        float angle = uTime * 0.15 + length(p.xz) * 0.05;
+        float c = cos(angle), s = sin(angle);
+        p.xz = mat2(c, -s, s, c) * p.xz;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        gl_PointSize = uSize * aScale * (1.0 / -mv.z);
+        vColor = color;
+      }`,
+    fragmentShader: `
+      varying vec3 vColor;
+      void main() {
+        float d = length(gl_PointCoord - 0.5);
+        if (d > 0.5) discard;
+        float a = smoothstep(0.5, 0.0, d);
+        gl_FragColor = vec4(vColor, a);
+      }`,
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const points = new THREE.Points(geo, mat);
+  sceneGroups.particles.add(points);
+  sceneGroups.particles.userData = { points, mat };
+}
+
+// ---------- Scene 2: Crystal with physical material ----------
+{
+  const geo = new THREE.IcosahedronGeometry(3, 1);
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: 0xaaddff,
+    metalness: 0.2,
+    roughness: 0.05,
+    transmission: 0.95,
+    thickness: 2.0,
+    ior: 1.6,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.1,
+    envMapIntensity: 1.2,
+  });
+  const crystal = new THREE.Mesh(geo, mat);
+  sceneGroups.crystal.add(crystal);
+
+  // orbiting glowing shards
+  const shardGroup = new THREE.Group();
+  for (let i = 0; i < 12; i++) {
+    const s = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.25 + Math.random() * 0.2),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color().setHSL(i / 12, 0.9, 0.6) })
+    );
+    const a = (i / 12) * Math.PI * 2;
+    const r = 5 + Math.random() * 2;
+    s.position.set(Math.cos(a) * r, Math.sin(a * 2) * 1.5, Math.sin(a) * r);
+    s.userData = { a, r, speed: 0.3 + Math.random() * 0.6 };
+    shardGroup.add(s);
+  }
+  sceneGroups.crystal.add(shardGroup);
+  sceneGroups.crystal.userData = { crystal, shardGroup };
+}
+
+// ---------- Scene 3: Animated wave grid ----------
+{
+  const SIZE = 20, SEG = 80;
+  const geo = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG);
+  geo.rotateX(-Math.PI / 2);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColorA: { value: new THREE.Color(0x2266ff) },
+      uColorB: { value: new THREE.Color(0xff3399) },
+    },
+    vertexShader: `
+      uniform float uTime;
+      varying float vH;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        float d = length(p.xz);
+        float h = sin(d * 1.2 - uTime * 2.0) * 0.6 * exp(-d * 0.1);
+        h += sin(p.x * 0.8 + uTime) * 0.2;
+        h += cos(p.z * 0.9 + uTime * 1.3) * 0.2;
+        p.y = h;
+        vH = h;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }`,
+    fragmentShader: `
+      uniform vec3 uColorA;
+      uniform vec3 uColorB;
+      varying float vH;
+      varying vec2 vUv;
+      void main() {
+        float t = smoothstep(-0.6, 0.8, vH);
+        vec3 c = mix(uColorA, uColorB, t);
+        float grid = step(0.98, max(
+          abs(fract(vUv.x * 80.0) - 0.5) * 2.0,
+          abs(fract(vUv.y * 80.0) - 0.5) * 2.0
+        ));
+        c += grid * 0.4;
+        gl_FragColor = vec4(c, 1.0);
+      }`,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.y = -2;
+  sceneGroups.wave.add(mesh);
+  sceneGroups.wave.userData = { mat };
+}
+
+// ---------- Scene switching ----------
+let active = 'particles';
+function switchScene(name) {
+  active = name;
+  Object.entries(sceneGroups).forEach(([k, g]) => g.visible = k === name);
+  document.querySelectorAll('#controls button').forEach(b => {
+    b.classList.toggle('active', b.dataset.scene === name);
+  });
+  if (name === 'particles') camera.position.set(0, 6, 16);
+  if (name === 'crystal') camera.position.set(0, 2, 12);
+  if (name === 'wave') camera.position.set(0, 4, 14);
+}
+switchScene('particles');
+document.querySelectorAll('#controls button').forEach(b => {
+  b.addEventListener('click', () => switchScene(b.dataset.scene));
+});
+
+// ---------- Mouse parallax ----------
+const mouse = new THREE.Vector2();
+window.addEventListener('mousemove', e => {
+  mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+  mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+});
+
+// ---------- Animation loop ----------
+const clock = new THREE.Clock();
+function animate() {
+  const t = clock.getElapsedTime();
+
+  if (active === 'particles') {
+    sceneGroups.particles.userData.mat.uniforms.uTime.value = t;
+  } else if (active === 'crystal') {
+    const { crystal, shardGroup } = sceneGroups.crystal.userData;
+    crystal.rotation.x = t * 0.3;
+    crystal.rotation.y = t * 0.4;
+    shardGroup.children.forEach(s => {
+      const { a, r, speed } = s.userData;
+      const ang = a + t * speed;
+      s.position.set(Math.cos(ang) * r, Math.sin(ang * 2 + t) * 1.5, Math.sin(ang) * r);
+      s.rotation.x += 0.02; s.rotation.y += 0.03;
+    });
+  } else if (active === 'wave') {
+    sceneGroups.wave.userData.mat.uniforms.uTime.value = t;
+  }
+
+  keyLight.position.x = Math.cos(t * 0.5) * 8;
+  keyLight.position.z = Math.sin(t * 0.5) * 8;
+
+  camera.position.x += (mouse.x * 2 - camera.position.x * 0.05) * 0.02;
+  camera.position.y += (mouse.y * 1.5 + 3 - camera.position.y * 0.05) * 0.02;
+  camera.lookAt(0, 0, 0);
+
+  controls.update();
+  composer.render();
+  requestAnimationFrame(animate);
+}
+animate();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  composer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
